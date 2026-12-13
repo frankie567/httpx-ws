@@ -1,0 +1,19 @@
+httpx_ws/_api.py
+  s_50dc3461ed4164::t_1556ed816255c1 590
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "951837d5889171d12888c7f79e83ab1b693811ac",
+  "prompts": {},
+  "sessions": {
+    "s_50dc3461ed4164": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f62-1aab-7701-a051-5df3123cbbe0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "François Voron <me@fvoron.com>"
+    }
+  }
+}
