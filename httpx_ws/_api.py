@@ -587,7 +587,7 @@ class WebSocketSession:
             raise ShouldClose() from e
         else:
             done, _ = concurrent.futures.wait(
-                (todo_task, should_close_task),  # ty: ignore[invalid-argument-type]
+                (todo_task, should_close_task),
                 return_when=concurrent.futures.FIRST_COMPLETED,
             )
             if should_close_task in done:
