@@ -79,7 +79,10 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
 
             if message["type"] == "websocket.close":
                 await stack.aclose()
-                raise WebSocketDisconnect(message["code"], message.get("reason"))
+                raise WebSocketDisconnect(
+                    message.get("code", CloseReason.NORMAL_CLOSURE),
+                    message.get("reason"),
+                )
 
             # Websocket Denial Response extension
             # Ref: https://asgi.readthedocs.io/en/latest/extensions.html#websocket-denial-response
@@ -128,7 +131,10 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
             if data_bytes is not None:
                 event = wsproto.events.BytesMessage(data_bytes)
         elif type == "websocket.close":
-            event = wsproto.events.CloseConnection(message["code"], message["reason"])
+            event = wsproto.events.CloseConnection(
+                message.get("code", CloseReason.NORMAL_CLOSURE),
+                message.get("reason", ""),
+            )
 
         return self.connection.send(event)
 

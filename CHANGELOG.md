@@ -5,6 +5,10 @@ categories. Earlier release notes are available in [GitHub Releases](https://git
 
 ## [Unreleased]
 
+### Fixed
+
+- Handle ASGI `websocket.close` messages that omit the close code or reason.
+
 ## [0.10.0] - 2026-11-14
 
 ### Changed
