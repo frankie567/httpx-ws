@@ -65,6 +65,7 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
         self._aentered = True
         self._task_group.start_soon(self._run)
         async with contextlib.AsyncExitStack() as stack:
+            stack.push_async_callback(self.aclose)
             await self.send({"type": "websocket.connect"})
 
             try:
@@ -74,8 +75,6 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
                     "WebSocket didn't accept the connection in time. "
                     "Did you forget to call accept()?"
                 ) from e
-
-            stack.push_async_callback(self.aclose)
 
             if message["type"] == "websocket.close":
                 await stack.aclose()
@@ -153,10 +152,11 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
                 raise UnhandledWebSocketEvent(event)
 
     async def aclose(self) -> None:
-        with contextlib.suppress(anyio.ClosedResourceError):
-            await self.send({"type": "websocket.disconnect"})
-        await self._receive_queue.aclose()
-        await self._send_queue.aclose()
+        with anyio.CancelScope(shield=True):
+            with contextlib.suppress(anyio.ClosedResourceError):
+                await self.send({"type": "websocket.disconnect"})
+            await self._receive_queue.aclose()
+            await self._send_queue.aclose()
 
     async def send(self, message: Message) -> None:
         await self._receive_queue.send(message)
