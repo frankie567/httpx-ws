@@ -5,6 +5,10 @@ categories. Earlier release notes are available in [GitHub Releases](https://git
 
 ## [Unreleased]
 
+### Fixed
+
+- Close the ASGI transport cleanly when the WebSocket handshake fails or is cancelled, so that leaving the client no longer hangs ([#173](https://github.com/frankie567/httpx-ws/issues/173)).
+
 ## [0.10.0] - 2026-11-14
 
 ### Changed
