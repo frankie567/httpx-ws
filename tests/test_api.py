@@ -373,6 +373,37 @@ class TestReceive:
                 assert isinstance(event, wsproto.events.TextMessage)
                 assert event.data == "SERVER_MESSAGE"
 
+    @pytest.mark.parametrize(
+        "message_type, fragments, expected",
+        [
+            (wsproto.events.TextMessage, ["fr", "", "ag", "ment"], "fragment"),
+            (wsproto.events.BytesMessage, [b"fr", b"", b"ag", b"ment"], b"fragment"),
+        ],
+    )
+    async def test_receive_fragmented_message(self, message_type, fragments, expected):
+        server = wsproto.connection.Connection(wsproto.ConnectionType.SERVER)
+        frames = [
+            server.send(message_type(data, message_finished=False))
+            for data in fragments[:-1]
+        ]
+        frames.append(server.send(message_type(fragments[-1])))
+        frames.append(server.send(wsproto.events.TextMessage("next")))
+        frames.append(server.send(wsproto.events.CloseConnection(1000)))
+
+        stream = MagicMock(spec=NetworkStream)
+        stream.read.side_effect = frames
+        with WebSocketSession(stream, keepalive_ping_interval_seconds=None) as session:
+            assert session.receive(timeout=1) == message_type(expected)
+            assert session.receive_text(timeout=1) == "next"
+
+        async_stream = MagicMock(spec=AsyncNetworkStream)
+        async_stream.read.side_effect = frames
+        async with AsyncWebSocketSession(
+            async_stream, keepalive_ping_interval_seconds=None
+        ) as async_session:
+            assert await async_session.receive(timeout=1) == message_type(expected)
+            assert await async_session.receive_text(timeout=1) == "next"
+
     @pytest.mark.parametrize("limit", [1024, 4096])
     @pytest.mark.parametrize(
         "full_message,send_method",
