@@ -5,7 +5,8 @@ from types import TracebackType
 
 import anyio
 import wsproto
-from httpcore import AsyncNetworkStream
+from anyio.streams.stapled import StapledObjectStream
+from httpcore import AsyncNetworkStream, ReadError
 from httpx import ASGITransport, AsyncByteStream, Request, Response
 from wsproto.frame_protocol import CloseReason
 
@@ -42,10 +43,10 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
     ) -> None:
         self.app = app
         self.scope = scope
-        self._receive_queue = anyio.streams.stapled.StapledObjectStream(
+        self._receive_queue = StapledObjectStream(
             *anyio.create_memory_object_stream[Message](max_buffer_size=math.inf)
         )
-        self._send_queue = anyio.streams.stapled.StapledObjectStream(
+        self._send_queue = StapledObjectStream(
             *anyio.create_memory_object_stream[Message](max_buffer_size=math.inf)
         )
         self._task_group = task_group
@@ -66,6 +67,7 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
         self._aentered = True
         self._task_group.start_soon(self._run)
         async with contextlib.AsyncExitStack() as stack:
+            stack.push_async_callback(self.aclose)
             await self.send({"type": "websocket.connect"})
 
             try:
@@ -76,11 +78,12 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
                     "Did you forget to call accept()?"
                 ) from e
 
-            stack.push_async_callback(self.aclose)
-
             if message["type"] == "websocket.close":
                 await stack.aclose()
-                raise WebSocketDisconnect(message["code"], message.get("reason"))
+                raise WebSocketDisconnect(
+                    message.get("code", CloseReason.NORMAL_CLOSURE),
+                    message.get("reason"),
+                )
 
             # Websocket Denial Response extension
             # Ref: https://asgi.readthedocs.io/en/latest/extensions.html#websocket-denial-response
@@ -109,7 +112,12 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
         return await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        message: Message = await self.receive(timeout=timeout)
+        try:
+            message = await self.receive(timeout=timeout)
+        except anyio.EndOfStream:
+            return b""
+        except anyio.ClosedResourceError as exc:
+            raise ReadError() from exc
         type = message["type"]
 
         if type not in {"websocket.send", "websocket.close"}:
@@ -124,7 +132,10 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
             if data_bytes is not None:
                 event = wsproto.events.BytesMessage(data_bytes)
         elif type == "websocket.close":
-            event = wsproto.events.CloseConnection(message["code"], message["reason"])
+            event = wsproto.events.CloseConnection(
+                message.get("code", CloseReason.NORMAL_CLOSURE),
+                message.get("reason", ""),
+            )
 
         return self.connection.send(event)
 
@@ -157,10 +168,11 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
                 raise UnhandledWebSocketEvent(event)
 
     async def aclose(self) -> None:
-        with contextlib.suppress(anyio.ClosedResourceError):
-            await self.send({"type": "websocket.disconnect"})
-        await self._receive_queue.aclose()
-        await self._send_queue.aclose()
+        with anyio.CancelScope(shield=True):
+            with contextlib.suppress(anyio.ClosedResourceError):
+                await self.send({"type": "websocket.disconnect"})
+            await self._receive_queue.aclose()
+            await self._send_queue.aclose()
 
     async def send(self, message: Message) -> None:
         await self._receive_queue.send(message)
@@ -180,7 +192,7 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
         send = self._send_queue.send
         try:
             await self.app(scope, receive, send)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Report app errors as WebSocket closes.
             message = {
                 "type": "websocket.close",
                 "code": CloseReason.INTERNAL_ERROR,
@@ -206,7 +218,7 @@ class ASGIWebSocketTransport(ASGITransport):
         self._exit_stack: contextlib.AsyncExitStack | None = None
         self._initial_receive_timeout = initial_receive_timeout
 
-    async def __aenter__(self) -> "ASGIWebSocketTransport":
+    async def __aenter__(self) -> typing.Self:
         async with contextlib.AsyncExitStack() as stack:
             self._task_group = await stack.enter_async_context(
                 anyio.create_task_group()
@@ -215,7 +227,7 @@ class ASGIWebSocketTransport(ASGITransport):
 
         return self
 
-    async def __aexit__(
+    async def __aexit__(  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
         exc_type: type[BaseException] | None = None,
         exc_val: BaseException | None = None,
@@ -254,14 +266,15 @@ class ASGIWebSocketTransport(ASGITransport):
 
     async def _create_asgi_websocket_async_network_stream(
         self,
+        scope: Scope,
         *,
         task_status: anyio.abc.TaskStatus[
             tuple["ASGIWebSocketAsyncNetworkStream", bytes]
         ],
     ) -> None:
         stream = ASGIWebSocketAsyncNetworkStream(
-            self.app,  # type: ignore[arg-type]
-            self.scope,
+            self.app,  # ty: ignore[invalid-argument-type]
+            scope,
             self._task_group,
             self._initial_receive_timeout,
         )
@@ -278,13 +291,13 @@ class ASGIWebSocketTransport(ASGITransport):
 
         self.scope = scope
         stream, accept_response = await self._task_group.start(
-            self._create_asgi_websocket_async_network_stream
+            self._create_asgi_websocket_async_network_stream, scope
         )
-        accept_response_lines = accept_response.decode("utf-8").splitlines()
+        accept_response_lines = accept_response.splitlines()
         headers = [
-            typing.cast(tuple[str, str], line.split(": ", 1))
+            typing.cast(tuple[bytes, bytes], line.split(b": ", 1))
             for line in accept_response_lines[1:]
-            if line.strip() != ""
+            if line.strip()
         ]
 
         return Response(
