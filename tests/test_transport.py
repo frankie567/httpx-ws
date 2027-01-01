@@ -282,6 +282,22 @@ def test_app() -> Starlette:
 
 @pytest.mark.anyio
 class TestASGIWebSocketTransport:
+    async def test_preserves_raw_accept_headers(
+        self, websocket_request_headers: dict[str, str]
+    ):
+        headers = [(b"x-label", b"caf\xe9"), (b"x-label", b"region: \xc3\xa9")]
+
+        async def app(scope: Scope, receive: Receive, send: Send):
+            await receive()
+            await send({"type": "websocket.accept", "headers": headers})
+
+        async with ASGIWebSocketTransport(app=app) as transport:
+            request = httpx.Request(
+                "GET", "ws://localhost/ws", headers=websocket_request_headers
+            )
+            response = await transport.handle_async_request(request)
+            assert [h for h in response.headers.raw if h[0] == b"x-label"] == headers
+
     async def test_http(self, test_app: Starlette):
         async with ASGIWebSocketTransport(app=test_app) as transport:
             request = httpx.Request("GET", "http://localhost:8000/http")

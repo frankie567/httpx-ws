@@ -282,11 +282,11 @@ class ASGIWebSocketTransport(ASGITransport):
         stream, accept_response = await self._task_group.start(
             self._create_asgi_websocket_async_network_stream
         )
-        accept_response_lines = accept_response.decode("utf-8").splitlines()
+        accept_response_lines = accept_response.splitlines()
         headers = [
-            typing.cast(tuple[str, str], line.split(": ", 1))
+            typing.cast(tuple[bytes, bytes], line.split(b": ", 1))
             for line in accept_response_lines[1:]
-            if line.strip() != ""
+            if line.strip()
         ]
 
         return Response(
