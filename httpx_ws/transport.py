@@ -55,7 +55,7 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
         self.connection.initiate_upgrade_connection(scope["headers"], scope["path"])
         self._aentered = False
         self._text_fragments: list[str] = []
-        self._bytes_fragments: list[bytes] = []
+        self._bytes_fragments: list[bytes | bytearray] = []
 
     async def __aenter__(
         self,
@@ -153,13 +153,15 @@ class ASGIWebSocketAsyncNetworkStream(AsyncNetworkStream):
                     }
                 )
             elif isinstance(event, wsproto.events.TextMessage):
-                self._text_fragments.append(event.data)
+                if event.data:
+                    self._text_fragments.append(event.data)
                 if event.message_finished:
                     text = "".join(self._text_fragments)
                     self._text_fragments.clear()
                     await self.send({"type": "websocket.receive", "text": text})
             elif isinstance(event, wsproto.events.BytesMessage):
-                self._bytes_fragments.append(event.data)
+                if event.data:
+                    self._bytes_fragments.append(event.data)
                 if event.message_finished:
                     data = b"".join(self._bytes_fragments)
                     self._bytes_fragments.clear()

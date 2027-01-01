@@ -30,6 +30,16 @@ from httpx_ws.transport import (
 )
 
 
+def _message_event(
+    text: str, *, binary: bool, message_finished: bool = True
+) -> wsproto.events.TextMessage | wsproto.events.BytesMessage:
+    if binary:
+        return wsproto.events.BytesMessage(
+            text.encode(), message_finished=message_finished
+        )
+    return wsproto.events.TextMessage(text, message_finished=message_finished)
+
+
 @pytest.fixture
 def websocket_request_headers() -> dict[str, str]:
     return {
@@ -127,14 +137,9 @@ class TestASGIWebSocketAsyncNetworkStream:
                     return
                 received_messages.append(message)
 
-        event_type = (
-            wsproto.events.BytesMessage if binary else wsproto.events.TextMessage
-        )
         fragments = ["", "안녕", "🌍"] if empty_first_fragment else ["안", "녕", "🌍"]
-        if binary:
-            fragments = [fragment.encode("utf-8") for fragment in fragments]
         key = "bytes" if binary else "text"
-        expected = b"".join(fragments) if binary else "".join(fragments)
+        expected = "안녕🌍".encode() if binary else "안녕🌍"
         empty = b"" if binary else ""
         connection = wsproto.connection.Connection(wsproto.connection.CLIENT)
         async with (
@@ -142,10 +147,19 @@ class TestASGIWebSocketAsyncNetworkStream:
             ASGIWebSocketAsyncNetworkStream(app, scope, tg) as (stream, _),
         ):
             events = [
-                event_type(fragment, message_finished=index == len(fragments) - 1)
+                _message_event(
+                    fragment,
+                    binary=binary,
+                    message_finished=index == len(fragments) - 1,
+                )
                 for index, fragment in enumerate(fragments)
             ]
-            events.extend([event_type(empty), event_type(expected)])
+            events.extend(
+                [
+                    _message_event("", binary=binary),
+                    _message_event("안녕🌍", binary=binary),
+                ]
+            )
             for event in events:
                 data = connection.send(event)
                 for offset in range(0, len(data), chunk_size):
@@ -518,18 +532,17 @@ async def test_receive_fragmented_json(mode):
         await websocket.close()
 
     app = Starlette(routes=[WebSocketRoute("/ws", endpoint=websocket_endpoint)])
-    event_type = (
-        wsproto.events.TextMessage if mode == "text" else wsproto.events.BytesMessage
-    )
-    fragments = ['{"message":', ' "안녕🌍"}']
-    if mode == "binary":
-        fragments = [fragment.encode("utf-8") for fragment in fragments]
+    binary = mode == "binary"
     with anyio.fail_after(1):
-        async with httpx.AsyncClient(transport=ASGIWebSocketTransport(app)) as client:
-            async with aconnect_ws("ws://localhost:8000/ws", client) as ws:
-                await ws.send(event_type(fragments[0], message_finished=False))
-                await ws.send(event_type(fragments[1]))
-                assert await ws.receive_json(mode=mode) == {"message": "안녕🌍"}
+        async with (
+            httpx.AsyncClient(transport=ASGIWebSocketTransport(app)) as client,
+            aconnect_ws("ws://localhost:8000/ws", client) as ws,
+        ):
+            await ws.send(
+                _message_event('{"message":', binary=binary, message_finished=False)
+            )
+            await ws.send(_message_event(' "안녕🌍"}', binary=binary))
+            assert await ws.receive_json(mode=mode) == {"message": "안녕🌍"}
 
 
 @pytest.mark.anyio
