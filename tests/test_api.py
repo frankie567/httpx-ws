@@ -634,6 +634,29 @@ class TestReceivePing:
             wsproto.events.CloseConnection(1000, ""),
         ]
 
+    async def test_async_receive_ping_with_buffered_messages(self):
+        server = wsproto.connection.Connection(wsproto.ConnectionType.SERVER)
+        stream = MagicMock(spec=AsyncNetworkStream)
+        stream.read.side_effect = [
+            server.send(wsproto.events.TextMessage("first")),
+            server.send(wsproto.events.Ping(b"first")),
+            server.send(wsproto.events.TextMessage("second")),
+            server.send(wsproto.events.Ping(b"second")),
+            server.send(wsproto.events.CloseConnection(1000)),
+        ]
+        stream.write.side_effect = server.receive_data
+
+        async with AsyncWebSocketSession(
+            stream, queue_size=1, keepalive_ping_interval_seconds=None
+        ) as session:
+            await anyio.wait_all_tasks_blocked()
+            assert list(server.events()) == [wsproto.events.Pong(b"first")]
+            assert await session.receive_text(timeout=1) == "first"
+
+            await anyio.wait_all_tasks_blocked()
+            assert list(server.events()) == [wsproto.events.Pong(b"second")]
+            assert await session.receive_text(timeout=1) == "second"
+
 
 @pytest.mark.anyio
 class TestKeepalivePing:

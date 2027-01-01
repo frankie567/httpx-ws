@@ -8,6 +8,7 @@ categories. Earlier release notes are available in [GitHub Releases](https://git
 ### Fixed
 
 - Handle ASGI `websocket.close` messages that omit the close code or reason.
+- Honor `queue_size` in asynchronous WebSocket sessions (Backported from [httpx2#1423](https://github.com/pydantic/httpx2/pull/1423)).
 
 ## [0.10.0] - 2026-11-14
 
