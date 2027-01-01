@@ -496,7 +496,7 @@ class WebSocketSession:
         Args:
             max_bytes: The maximum chunk size to read at each iteration.
         """
-        partial_message_buffer: str | bytes | None = None
+        fragments: list[str | bytes | bytearray] = []
         partial_message_size = 0
         try:
             while not self._should_close.is_set():
@@ -525,26 +525,15 @@ class WebSocketSession:
                             self.close(disconnect.code, disconnect.reason)
                             self._events.put(disconnect)
                             return
-                        if event.message_finished:
-                            partial_message_size = 0
-                        # Unfinished message: bufferize
                         if not event.message_finished:
-                            if partial_message_buffer is None:
-                                partial_message_buffer = event.data
-                            else:
-                                partial_message_buffer += event.data
-                        # Finished message but no buffer: just emit the event
-                        elif partial_message_buffer is None:
-                            self._events.put(event)
-                        # Finished message with buffer: emit the full event
-                        else:
-                            event_type = type(event)
-                            full_message_event = event_type(
-                                partial_message_buffer + event.data
-                            )
-                            partial_message_buffer = None
-                            self._events.put(full_message_event)
-                        continue
+                            if payload:
+                                fragments.append(payload)
+                            continue
+                        partial_message_size = 0
+                        if fragments:
+                            fragments.append(payload)
+                            event = type(event)(_join_message_fragments(fragments))
+                            fragments.clear()
                     self._events.put(event)
         except (httpcore.ReadError, httpcore.WriteError, EndOfStream):
             self.close(CloseReason.INTERNAL_ERROR, "Stream error")
@@ -587,7 +576,7 @@ class WebSocketSession:
             raise ShouldClose() from e
         else:
             done, _ = concurrent.futures.wait(
-                (todo_task, should_close_task),  # ty: ignore[invalid-argument-type]
+                (todo_task, should_close_task),
                 return_when=concurrent.futures.FIRST_COMPLETED,
             )
             if should_close_task in done:
@@ -682,7 +671,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
     ) -> "typing.AsyncGenerator[AsyncWebSocketSession, None]":
         self._send_event, self._receive_event = anyio.create_memory_object_stream[
             wsproto.events.Event | HTTPXWSException
-        ]()
+        ](self._queue_size)
         self._background_task_group = anyio.create_task_group()
 
         async with self._send_event, self._receive_event, self._background_task_group:
@@ -1085,7 +1074,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         Args:
             max_bytes: The maximum chunk size to read at each iteration.
         """
-        partial_message_buffer: str | bytes | None = None
+        fragments: list[str | bytes | bytearray] = []
         partial_message_size = 0
         try:
             while not self._should_close.is_set():
@@ -1114,26 +1103,15 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                             await self.close(disconnect.code, disconnect.reason)
                             await self._send_event.send(disconnect)
                             return
-                        if event.message_finished:
-                            partial_message_size = 0
-                        # Unfinished message: bufferize
                         if not event.message_finished:
-                            if partial_message_buffer is None:
-                                partial_message_buffer = event.data
-                            else:
-                                partial_message_buffer += event.data
-                        # Finished message but no buffer: just emit the event
-                        elif partial_message_buffer is None:
-                            await self._send_event.send(event)
-                        # Finished message with buffer: emit the full event
-                        else:
-                            event_type = type(event)
-                            full_message_event = event_type(
-                                partial_message_buffer + event.data
-                            )
-                            partial_message_buffer = None
-                            await self._send_event.send(full_message_event)
-                        continue
+                            if payload:
+                                fragments.append(payload)
+                            continue
+                        partial_message_size = 0
+                        if fragments:
+                            fragments.append(payload)
+                            event = type(event)(_join_message_fragments(fragments))
+                            fragments.clear()
                     await self._send_event.send(event)
         except (httpcore.ReadError, httpcore.WriteError, EndOfStream):
             await self.close(CloseReason.INTERNAL_ERROR, "Stream error")
@@ -1166,6 +1144,12 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         if data == b"":
             raise EndOfStream()
         return data
+
+
+def _join_message_fragments(fragments: list[str | bytes | bytearray]) -> str | bytes:
+    if isinstance(fragments[0], str):
+        return "".join(typing.cast(list[str], fragments))
+    return b"".join(typing.cast(list[bytes | bytearray], fragments))
 
 
 def _get_headers(

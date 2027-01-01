@@ -5,6 +5,15 @@ categories. Earlier release notes are available in [GitHub Releases](https://git
 
 ## [Unreleased]
 
+### Fixed
+
+- Handle ASGI `websocket.close` messages that omit the close code or reason.
+- Honor `queue_size` in asynchronous WebSocket sessions (Backported from [httpx2#1423](https://github.com/pydantic/httpx2/pull/1423)).
+- Avoid repeatedly copying fragmented WebSocket messages during reassembly (Backported from [httpx2#1272](https://github.com/pydantic/httpx2/pull/1272)).
+- Close the ASGI transport cleanly when the WebSocket handshake fails or is cancelled, so that leaving the client no longer hangs ([#173](https://github.com/frankie567/httpx-ws/issues/173)).
+
+## [0.10.0] - 2026-11-14
+
 ### Changed
 
 - Require Python 3.11 or later and support Python 3.15.
@@ -31,5 +40,6 @@ categories. Earlier release notes are available in [GitHub Releases](https://git
 - Avoid hanging on async WebSocket context exit when an AnyIO task is cancelled.
 - Close AnyIO queues when the ASGI transport exits.
 
-[Unreleased]: https://github.com/frankie567/httpx-ws/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/frankie567/httpx-ws/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/frankie567/httpx-ws/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/frankie567/httpx-ws/releases/tag/v0.9.0
