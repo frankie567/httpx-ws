@@ -11,6 +11,7 @@ categories. Earlier release notes are available in [GitHub Releases](https://git
 - Honor `queue_size` in asynchronous WebSocket sessions (Backported from [httpx2#1423](https://github.com/pydantic/httpx2/pull/1423)).
 - Avoid repeatedly copying fragmented WebSocket messages during reassembly (Backported from [httpx2#1272](https://github.com/pydantic/httpx2/pull/1272)).
 - Close the ASGI transport cleanly when the WebSocket handshake fails or is cancelled, so that leaving the client no longer hangs ([#173](https://github.com/frankie567/httpx-ws/issues/173)).
+- Prevent concurrent WebSocket connections sharing an `ASGIWebSocketTransport` from receiving each other's paths, query strings, or headers ([#154](https://github.com/frankie567/httpx-ws/pull/154)).
 
 ## [0.10.0] - 2026-11-14
 
