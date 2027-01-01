@@ -108,12 +108,21 @@ class TestASGIWebSocketAsyncNetworkStream:
                 ping_event = wsproto.events.Ping(b"PING")
                 await stream.write(connection.send(ping_event))
 
-    async def test_read(self, scope):
+    @pytest.mark.parametrize(
+        "fields,code,reason",
+        [
+            ({}, 1000, ""),
+            ({"code": 1001}, 1001, ""),
+            ({"reason": "bye"}, 1000, "bye"),
+            ({"code": 1001, "reason": "bye"}, 1001, "bye"),
+        ],
+    )
+    async def test_read(self, scope, fields, code, reason):
         async def app(scope, receive, send):
             await send({"type": "websocket.accept"})
             await send({"type": "websocket.send", "text": "SERVER_MESSAGE"})
             await send({"type": "websocket.send", "bytes": b"SERVER_MESSAGE"})
-            await send({"type": "websocket.close", "code": 1000, "reason": ""})
+            await send({"type": "websocket.close", **fields})
 
         connection = wsproto.connection.Connection(wsproto.connection.CLIENT)
         events = []
@@ -129,7 +138,7 @@ class TestASGIWebSocketAsyncNetworkStream:
         assert events == [
             wsproto.events.TextMessage("SERVER_MESSAGE"),
             wsproto.events.BytesMessage(bytearray(b"SERVER_MESSAGE")),
-            wsproto.events.CloseConnection(1000, ""),
+            wsproto.events.CloseConnection(code, reason),
         ]
 
     async def test_read_during_and_after_close(self, scope: Scope) -> None:
@@ -172,9 +181,13 @@ class TestASGIWebSocketAsyncNetworkStream:
             with pytest.raises(UnhandledASGIMessageType):
                 await stream.read(4096)
 
-    async def test_close_immediately(self, scope):
+    @pytest.mark.parametrize(
+        "fields,code,reason",
+        [({}, 1000, ""), ({"reason": "bye"}, 1000, "bye"), ({"code": 1001}, 1001, "")],
+    )
+    async def test_close_immediately(self, scope, fields, code, reason):
         async def app(scope, receive, send):
-            await send({"type": "websocket.close", "code": 1000, "reason": ""})
+            await send({"type": "websocket.close", **fields})
 
         with pytest.raises(ExceptionGroup) as excinfo:
             async with (
@@ -182,7 +195,10 @@ class TestASGIWebSocketAsyncNetworkStream:
                 ASGIWebSocketAsyncNetworkStream(app, scope, tg),
             ):
                 pass
-        assert excinfo.group_contains(WebSocketDisconnect)
+        error = excinfo.value.exceptions[0]
+        assert isinstance(error, WebSocketDisconnect)
+        assert error.code == code
+        assert error.reason == reason
 
     async def test_denial_response(self, scope):
         async def app(scope, receive, send):
@@ -266,6 +282,22 @@ def test_app() -> Starlette:
 
 @pytest.mark.anyio
 class TestASGIWebSocketTransport:
+    async def test_preserves_raw_accept_headers(
+        self, websocket_request_headers: dict[str, str]
+    ):
+        headers = [(b"x-label", b"caf\xe9"), (b"x-label", b"region: \xc3\xa9")]
+
+        async def app(scope: Scope, receive: Receive, send: Send):
+            await receive()
+            await send({"type": "websocket.accept", "headers": headers})
+
+        async with ASGIWebSocketTransport(app=app) as transport:
+            request = httpx.Request(
+                "GET", "ws://localhost/ws", headers=websocket_request_headers
+            )
+            response = await transport.handle_async_request(request)
+            assert [h for h in response.headers.raw if h[0] == b"x-label"] == headers
+
     async def test_http(self, test_app: Starlette):
         async with ASGIWebSocketTransport(app=test_app) as transport:
             request = httpx.Request("GET", "http://localhost:8000/http")

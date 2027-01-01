@@ -373,6 +373,37 @@ class TestReceive:
                 assert isinstance(event, wsproto.events.TextMessage)
                 assert event.data == "SERVER_MESSAGE"
 
+    @pytest.mark.parametrize(
+        "message_type, fragments, expected",
+        [
+            (wsproto.events.TextMessage, ["fr", "", "ag", "ment"], "fragment"),
+            (wsproto.events.BytesMessage, [b"fr", b"", b"ag", b"ment"], b"fragment"),
+        ],
+    )
+    async def test_receive_fragmented_message(self, message_type, fragments, expected):
+        server = wsproto.connection.Connection(wsproto.ConnectionType.SERVER)
+        frames = [
+            server.send(message_type(data, message_finished=False))
+            for data in fragments[:-1]
+        ]
+        frames.append(server.send(message_type(fragments[-1])))
+        frames.append(server.send(wsproto.events.TextMessage("next")))
+        frames.append(server.send(wsproto.events.CloseConnection(1000)))
+
+        stream = MagicMock(spec=NetworkStream)
+        stream.read.side_effect = frames
+        with WebSocketSession(stream, keepalive_ping_interval_seconds=None) as session:
+            assert session.receive(timeout=1) == message_type(expected)
+            assert session.receive_text(timeout=1) == "next"
+
+        async_stream = MagicMock(spec=AsyncNetworkStream)
+        async_stream.read.side_effect = frames
+        async with AsyncWebSocketSession(
+            async_stream, keepalive_ping_interval_seconds=None
+        ) as async_session:
+            assert await async_session.receive(timeout=1) == message_type(expected)
+            assert await async_session.receive_text(timeout=1) == "next"
+
     @pytest.mark.parametrize("limit", [1024, 4096])
     @pytest.mark.parametrize(
         "full_message,send_method",
@@ -633,6 +664,29 @@ class TestReceivePing:
             wsproto.events.Pong(b"SERVER_PING"),
             wsproto.events.CloseConnection(1000, ""),
         ]
+
+    async def test_async_receive_ping_with_buffered_messages(self):
+        server = wsproto.connection.Connection(wsproto.ConnectionType.SERVER)
+        stream = MagicMock(spec=AsyncNetworkStream)
+        stream.read.side_effect = [
+            server.send(wsproto.events.TextMessage("first")),
+            server.send(wsproto.events.Ping(b"first")),
+            server.send(wsproto.events.TextMessage("second")),
+            server.send(wsproto.events.Ping(b"second")),
+            server.send(wsproto.events.CloseConnection(1000)),
+        ]
+        stream.write.side_effect = server.receive_data
+
+        async with AsyncWebSocketSession(
+            stream, queue_size=1, keepalive_ping_interval_seconds=None
+        ) as session:
+            await anyio.wait_all_tasks_blocked()
+            assert list(server.events()) == [wsproto.events.Pong(b"first")]
+            assert await session.receive_text(timeout=1) == "first"
+
+            await anyio.wait_all_tasks_blocked()
+            assert list(server.events()) == [wsproto.events.Pong(b"second")]
+            assert await session.receive_text(timeout=1) == "second"
 
 
 @pytest.mark.anyio
