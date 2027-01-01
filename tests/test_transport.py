@@ -433,6 +433,45 @@ async def test_cancel_scope_integrity():
 
 
 @pytest.mark.anyio
+async def test_connect_timeout_tells_the_app_and_lets_the_client_leave():
+    messages: list[str] = []
+
+    async def app(scope, receive, send):
+        await receive()
+        messages.append((await receive())["type"])
+
+    with anyio.fail_after(5):
+        transport = ASGIWebSocketTransport(app, initial_receive_timeout=0.1)
+        async with httpx.AsyncClient(transport=transport) as client:
+            with pytest.raises(
+                RuntimeError, match="didn't accept the connection in time"
+            ):
+                async with aconnect_ws("ws://localhost:8000/ws", client):
+                    pass
+
+    assert messages == ["websocket.disconnect"]
+
+
+@pytest.mark.anyio
+async def test_cancelled_connect_tells_the_app_and_lets_the_client_leave():
+    messages: list[str] = []
+
+    async def app(scope, receive, send):
+        await receive()
+        messages.append((await receive())["type"])
+
+    with anyio.fail_after(5):
+        transport = ASGIWebSocketTransport(app, initial_receive_timeout=10)
+        async with httpx.AsyncClient(transport=transport) as client:
+            with pytest.raises(TimeoutError):
+                with anyio.fail_after(0.1):
+                    async with aconnect_ws("ws://localhost:8000/ws", client):
+                        pass
+
+    assert messages == ["websocket.disconnect"]
+
+
+@pytest.mark.anyio
 async def test_receive():
     messages: list[str] = []
 
